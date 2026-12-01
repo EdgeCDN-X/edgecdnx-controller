@@ -78,6 +78,25 @@ applies to all secure URL services handled by that controller. The default
 trusts no forwarded IP headers. Invalid CIDRs prevent the controller from
 starting.
 
+### APISIX S3 origins
+
+The APISIX cache controller supports one S3 origin per Service using static
+access-key credentials and Signature V4. Set `awsSigsVersion: 4`, the bucket,
+region, access key, secret key and S3 server hostname in `s3OriginSpec`.
+`s3Style` defaults to `virtual`; `path` is also supported. The protocol
+defaults to HTTPS, and the port defaults to 443 for HTTPS or 80 for HTTP.
+Virtual style resolves and connects to `bucket.server`, unlike the legacy
+gateway's `virtual` mode. Unsupported or invalid configurations are rejected;
+an existing controller-owned route is removed if an origin becomes invalid.
+
+The controller creates APISIX upstream, route, signing, cache and error
+sanitization configuration, rather than a separate gateway deployment. Its
+generated ApisixRoute contains the S3 secret: restrict Kubernetes and APISIX
+configuration access. Install and register the `s3-gateway` WASM plugin before
+deploying this controller. Configure upstream HTTPS certificate verification in
+APISIX, and see the APISIX plugins repository for required plugin ordering,
+cache behavior and supported request semantics.
+
 ### Project Placement
 
 Projects represent tenants. All EdgeCDN-X CRDs remain Kubernetes namespaced resources.
@@ -194,7 +213,7 @@ The controller will not overwrite Secrets or ApisixTls resources it does not
 manage. Changes and renewals update the resources; removing a certificate or
 alias removes its generated resources. Ingress-nginx is deprecated.
 
-For static-origin APISIX routes, a non-empty `spec.cors` enables the CORS
+For APISIX routes, a non-empty `spec.cors` enables the CORS
 plugin. `allowOrigin` and `allowMethods` are comma-separated lists; omitted
 values use APISIX defaults. With `allowCredentials: true`, both must be
 specified and cannot be `*`; request headers use ingress-nginx's default
@@ -204,7 +223,7 @@ does not interpret wildcard hostnames in `allowOrigin` as patterns. An invalid
 credential configuration fails reconciliation and leaves an existing route
 unchanged until corrected.
 
-For static-origin APISIX routes, `spec.path.rewrites` configures ordered
+For APISIX routes, `spec.path.rewrites` configures ordered
 `proxy-rewrite` regex rules. The first matching pattern rewrites the upstream
 path; capture groups can be referenced in the replacement:
 

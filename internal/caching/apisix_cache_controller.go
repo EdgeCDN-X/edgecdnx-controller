@@ -70,6 +70,14 @@ func (r *ApacheApisixCacheReconciler) Reconcile(ctx context.Context, req ctrl.Re
 	}
 
 	if service.Status != (infrastructurev1alpha1.ServiceStatus{}) {
+		if service.Spec.OriginType == infrastructurev1alpha1.OriginTypeS3 && len(service.Spec.S3OriginSpec) > 0 {
+			if _, _, err := apisixS3Origin(service.Spec.S3OriginSpec); err != nil {
+				if deleteErr := r.deleteRoute(ctx, service); deleteErr != nil {
+					return ctrl.Result{}, fmt.Errorf("invalid S3 origin: %v; remove stale route: %w", err, deleteErr)
+				}
+				return ctrl.Result{}, err
+			}
+		}
 		if err := r.reconcileUpstreams(ctx, service); err != nil {
 			log.Error(err, "unable to reconcile APISIX upstreams", "Service", service.Name)
 			return ctrl.Result{}, err
@@ -92,45 +100,56 @@ func (r *ApacheApisixCacheReconciler) Reconcile(ctx context.Context, req ctrl.Re
 }
 
 func (r *ApacheApisixCacheReconciler) reconcileUpstreams(ctx context.Context, service *infrastructurev1alpha1.Service) error {
-	desiredNames := make(map[string]struct{}, len(service.Spec.StaticOrigins))
-	if service.Spec.OriginType == infrastructurev1alpha1.OriginTypeStatic {
-		for i, origin := range service.Spec.StaticOrigins {
-			name := apisixUpstreamName(service.Name, i)
-			desiredNames[name] = struct{}{}
-			desired, _, err := builder.APISixUpstreamBuilderFactory(name, service.Namespace).
-				WithClass(service.Spec.Cache).
-				WithUpstreams(origin).
-				Build()
+	origins := service.Spec.StaticOrigins
+	if service.Spec.OriginType == infrastructurev1alpha1.OriginTypeS3 {
+		origins = nil
+		if len(service.Spec.S3OriginSpec) > 0 {
+			origin, _, err := apisixS3Origin(service.Spec.S3OriginSpec)
 			if err != nil {
-				return fmt.Errorf("build APISIX upstream %s: %w", name, err)
+				return err
 			}
+			origins = []infrastructurev1alpha1.StaticOriginSpec{origin}
+		}
+	} else if service.Spec.OriginType != infrastructurev1alpha1.OriginTypeStatic {
+		origins = nil
+	}
+	desiredNames := make(map[string]struct{}, len(origins))
+	for i, origin := range origins {
+		name := apisixUpstreamName(service.Name, i)
+		desiredNames[name] = struct{}{}
+		desired, _, err := builder.APISixUpstreamBuilderFactory(name, service.Namespace).
+			WithClass(service.Spec.Cache).
+			WithUpstreams(origin).
+			Build()
+		if err != nil {
+			return fmt.Errorf("build APISIX upstream %s: %w", name, err)
+		}
 
-			current := &apisixv2.ApisixUpstream{}
-			key := client.ObjectKey{Namespace: service.Namespace, Name: name}
-			if err := r.Get(ctx, key, current); err != nil {
-				if !apierrors.IsNotFound(err) {
-					return fmt.Errorf("get APISIX upstream %s: %w", key, err)
-				}
-				if err := controllerutil.SetControllerReference(service, &desired, r.Scheme); err != nil {
-					return fmt.Errorf("set controller reference on APISIX upstream %s: %w", key, err)
-				}
-				if err := r.Create(ctx, &desired); err != nil {
-					return fmt.Errorf("create APISIX upstream %s: %w", key, err)
-				}
-				continue
+		current := &apisixv2.ApisixUpstream{}
+		key := client.ObjectKey{Namespace: service.Namespace, Name: name}
+		if err := r.Get(ctx, key, current); err != nil {
+			if !apierrors.IsNotFound(err) {
+				return fmt.Errorf("get APISIX upstream %s: %w", key, err)
 			}
-
-			needsUpdate := !reflect.DeepEqual(current.Spec, desired.Spec) || !metav1.IsControlledBy(current, service)
-			if !needsUpdate {
-				continue
-			}
-			current.Spec = desired.Spec
-			if err := controllerutil.SetControllerReference(service, current, r.Scheme); err != nil {
+			if err := controllerutil.SetControllerReference(service, &desired, r.Scheme); err != nil {
 				return fmt.Errorf("set controller reference on APISIX upstream %s: %w", key, err)
 			}
-			if err := r.Update(ctx, current); err != nil {
-				return fmt.Errorf("update APISIX upstream %s: %w", key, err)
+			if err := r.Create(ctx, &desired); err != nil {
+				return fmt.Errorf("create APISIX upstream %s: %w", key, err)
 			}
+			continue
+		}
+
+		needsUpdate := !reflect.DeepEqual(current.Spec, desired.Spec) || !metav1.IsControlledBy(current, service)
+		if !needsUpdate {
+			continue
+		}
+		current.Spec = desired.Spec
+		if err := controllerutil.SetControllerReference(service, current, r.Scheme); err != nil {
+			return fmt.Errorf("set controller reference on APISIX upstream %s: %w", key, err)
+		}
+		if err := r.Update(ctx, current); err != nil {
+			return fmt.Errorf("update APISIX upstream %s: %w", key, err)
 		}
 	}
 
@@ -156,20 +175,24 @@ func (r *ApacheApisixCacheReconciler) reconcileUpstreams(ctx context.Context, se
 func (r *ApacheApisixCacheReconciler) reconcileRoute(ctx context.Context, service *infrastructurev1alpha1.Service) error {
 	routeKey := client.ObjectKey{Namespace: service.Namespace, Name: service.Name}
 	current := &apisixv2.ApisixRoute{}
-	if service.Spec.OriginType != infrastructurev1alpha1.OriginTypeStatic || len(service.Spec.StaticOrigins) == 0 {
-		if err := r.Get(ctx, routeKey, current); err != nil {
-			if apierrors.IsNotFound(err) {
-				return nil
+	originCount := 0
+	var s3Config map[string]string
+	var s3Upstream infrastructurev1alpha1.StaticOriginSpec
+	switch service.Spec.OriginType {
+	case infrastructurev1alpha1.OriginTypeStatic:
+		originCount = len(service.Spec.StaticOrigins)
+	case infrastructurev1alpha1.OriginTypeS3:
+		originCount = len(service.Spec.S3OriginSpec)
+		if originCount > 0 {
+			var err error
+			s3Upstream, s3Config, err = apisixS3Origin(service.Spec.S3OriginSpec)
+			if err != nil {
+				return err
 			}
-			return fmt.Errorf("get APISIX route %s: %w", routeKey, err)
 		}
-		if !metav1.IsControlledBy(current, service) {
-			return nil
-		}
-		if err := r.Delete(ctx, current); client.IgnoreNotFound(err) != nil {
-			return fmt.Errorf("delete APISIX route %s: %w", routeKey, err)
-		}
-		return nil
+	}
+	if originCount == 0 {
+		return r.deleteRoute(ctx, service)
 	}
 
 	paths := service.Spec.Path.Paths
@@ -183,8 +206,8 @@ func (r *ApacheApisixCacheReconciler) reconcileRoute(ctx context.Context, servic
 	for _, alias := range service.Spec.HostAliases {
 		hosts = append(hosts, alias.Name)
 	}
-	upstreams := make([]apisixv2.ApisixRouteUpstreamReference, 0, len(service.Spec.StaticOrigins))
-	for i := range service.Spec.StaticOrigins {
+	upstreams := make([]apisixv2.ApisixRouteUpstreamReference, 0, originCount)
+	for i := 0; i < originCount; i++ {
 		weight := 1
 		upstreams = append(upstreams, apisixv2.ApisixRouteUpstreamReference{
 			Name:   apisixUpstreamName(service.Name, i),
@@ -193,6 +216,30 @@ func (r *ApacheApisixCacheReconciler) reconcileRoute(ctx context.Context, servic
 	}
 
 	plugins := make([]apisixv2.ApisixRoutePlugin, 0)
+
+	if s3Config != nil {
+		data, err := json.Marshal(map[string]any{"conf": s3Config})
+		if err != nil {
+			return fmt.Errorf("marshal S3 gateway config: %w", err)
+		}
+		plugins = append(plugins, apisixv2.ApisixRoutePlugin{
+			Name: "s3-gateway", Enable: true,
+			Config: apiextensionsv1.JSON{Raw: data},
+		})
+		data, err = json.Marshal(map[string]any{
+			"vars":        [][]any{{"upstream_status", "~~", "^[45]"}},
+			"status_code": 404,
+			"body":        "Not Found\n",
+			"headers":     map[string]any{"set": map[string]string{"Content-Type": "text/plain"}},
+		})
+		if err != nil {
+			return fmt.Errorf("marshal S3 error sanitization config: %w", err)
+		}
+		plugins = append(plugins, apisixv2.ApisixRoutePlugin{
+			Name: "response-rewrite", Enable: true,
+			Config: apiextensionsv1.JSON{Raw: data},
+		})
+	}
 
 	if len(service.Spec.SecureKeys) > 0 {
 		keys := make([]map[string]string, 0, len(service.Spec.SecureKeys))
@@ -234,6 +281,14 @@ func (r *ApacheApisixCacheReconciler) reconcileRoute(ctx context.Context, servic
 		"cache_http_status": []int{200},
 		"cache_strategy":    "disk",
 		"cache_control":     true,
+	}
+	if s3Config != nil {
+		identity := strings.Join([]string{
+			service.Namespace, service.Name, s3Config["host"], s3Config["bucket"],
+			s3Config["region"], s3Config["style"], s3Config["access_key"], s3Upstream.Scheme,
+		}, "\x00")
+		hash := sha256.Sum256([]byte(identity))
+		rawCacheConfig["cache_key"] = []string{fmt.Sprintf("s3-%x", hash), "$host", "$upstream_uri", "$is_args", "$args"}
 	}
 
 	jsonData, err := json.Marshal(rawCacheConfig)
@@ -361,6 +416,24 @@ func (r *ApacheApisixCacheReconciler) reconcileRoute(ctx context.Context, servic
 	}
 	if err := r.Update(ctx, current); err != nil {
 		return fmt.Errorf("update APISIX route %s: %w", routeKey, err)
+	}
+	return nil
+}
+
+func (r *ApacheApisixCacheReconciler) deleteRoute(ctx context.Context, service *infrastructurev1alpha1.Service) error {
+	key := client.ObjectKeyFromObject(service)
+	route := &apisixv2.ApisixRoute{}
+	if err := r.Get(ctx, key, route); err != nil {
+		if apierrors.IsNotFound(err) {
+			return nil
+		}
+		return fmt.Errorf("get APISIX route %s: %w", key, err)
+	}
+	if !metav1.IsControlledBy(route, service) {
+		return nil
+	}
+	if err := r.Delete(ctx, route); client.IgnoreNotFound(err) != nil {
+		return fmt.Errorf("delete APISIX route %s: %w", key, err)
 	}
 	return nil
 }
