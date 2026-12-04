@@ -70,6 +70,24 @@ make uninstall
 make undeploy
 ```
 
+### APISIX CDN access logs
+
+Generated CDN routes enable `http-logger` and send batched version-1 JSON to
+`http://cdn-log-forwarder.edgecdnx-cache.svc:9880/cdn.ingest`. Deploy the GitOps
+CDN log forwarder and its client certificate before upgrading the controller.
+The APISIX image must have the built-in `http-logger` plugin enabled.
+
+The format contains `v: "1"`, completion time in Unix seconds, a server-generated
+request ID, `service` as `namespace/name`, the Service UID, cache class, APISIX
+hostname, request host/method/status, downstream `body_bytes_sent`, upstream
+sent/received bytes, cache status and request duration in seconds. Billing uses
+response body bytes only, not response headers. Location is added by the local
+collector. Upstream counters may contain multiple attempts; the analytics
+processor sums them. Headers, query strings, paths and bodies are not logged.
+
+New incompatible formats must use a new `v` and a matching analytics processor.
+Logging is asynchronous and best-effort; it is not a durable billing ledger.
+
 ### APISIX trusted proxies
 
 The cache operator sets `--apisix-trusted-proxies` to a comma-separated list

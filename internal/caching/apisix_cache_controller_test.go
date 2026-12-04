@@ -19,6 +19,77 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 )
 
+func TestApacheApisixRouteAccessLogging(t *testing.T) {
+	ctx := context.Background()
+	scheme := runtime.NewScheme()
+	if err := infrastructurev1alpha1.AddToScheme(scheme); err != nil {
+		t.Fatal(err)
+	}
+	if err := apisixv2.AddToScheme(scheme); err != nil {
+		t.Fatal(err)
+	}
+	service := &infrastructurev1alpha1.Service{
+		ObjectMeta: metav1.ObjectMeta{Name: "video", Namespace: "customer-a", UID: "service-uid"},
+		Spec: infrastructurev1alpha1.ServiceSpec{
+			OriginType:    infrastructurev1alpha1.OriginTypeStatic,
+			StaticOrigins: []infrastructurev1alpha1.StaticOriginSpec{{Upstream: "origin.example"}},
+			Cache:         "apisix",
+		},
+	}
+	k8sClient := fake.NewClientBuilder().WithScheme(scheme).WithObjects(service).Build()
+	reconciler := &ApacheApisixCacheReconciler{Client: k8sClient, Scheme: scheme}
+
+	for _, drift := range []bool{false, true} {
+		if err := reconciler.reconcileRoute(ctx, service); err != nil {
+			t.Fatal(err)
+		}
+		route := &apisixv2.ApisixRoute{}
+		if err := k8sClient.Get(ctx, client.ObjectKeyFromObject(service), route); err != nil {
+			t.Fatal(err)
+		}
+		found := false
+		for i := range route.Spec.HTTP[0].Plugins {
+			plugin := &route.Spec.HTTP[0].Plugins[i]
+			if plugin.Name != "http-logger" {
+				continue
+			}
+			found = true
+			var config struct {
+				URI       string            `json:"uri"`
+				LogFormat map[string]string `json:"log_format"`
+			}
+			if err := json.Unmarshal(plugin.Config.Raw, &config); err != nil {
+				t.Fatal(err)
+			}
+			if !plugin.Enable || config.URI != "http://cdn-log-forwarder.edgecdnx-cache.svc:9880/cdn.ingest" {
+				t.Fatalf("unexpected logging target or disabled plugin: %+v", config)
+			}
+			want := map[string]string{
+				"v": "1", "time": "$msec", "request_id": "$request_id",
+				"service": "customer-a/video", "service_uid": "service-uid", "cache_class": "apisix",
+				"node": "$hostname", "host": "$host", "method": "$request_method", "status": "$status",
+				"body_bytes_sent": "$body_bytes_sent", "upstream_bytes_received": "$upstream_bytes_received",
+				"upstream_bytes_sent": "$upstream_bytes_sent", "cache_status": "$upstream_cache_status",
+				"request_time": "$request_time",
+			}
+			if !reflect.DeepEqual(config.LogFormat, want) {
+				t.Fatalf("unexpected access log format: %#v", config.LogFormat)
+			}
+			if !drift {
+				plugin.Config.Raw = []byte(`{"uri":"http://wrong","log_format":{"service":"spoofed","v":"0"}}`)
+			}
+		}
+		if !found {
+			t.Fatal("http-logger plugin not found")
+		}
+		if !drift {
+			if err := k8sClient.Update(ctx, route); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+}
+
 func TestApacheApisixRouteQueryParamFilter(t *testing.T) {
 	ctx := context.Background()
 	scheme := runtime.NewScheme()

@@ -217,6 +217,36 @@ func (r *ApacheApisixCacheReconciler) reconcileRoute(ctx context.Context, servic
 
 	plugins := make([]apisixv2.ApisixRoutePlugin, 0)
 
+	logConfig, err := json.Marshal(map[string]any{
+		"uri":              "http://cdn-log-forwarder.edgecdnx-cache.svc:9880/cdn.ingest",
+		"batch_max_size":   1000,
+		"inactive_timeout": 1,
+		"log_format": map[string]string{
+			"v":                       "1",
+			"time":                    "$msec",
+			"request_id":              "$request_id",
+			"service":                 service.Namespace + "/" + service.Name,
+			"service_uid":             string(service.UID),
+			"cache_class":             service.Spec.Cache,
+			"node":                    "$hostname",
+			"host":                    "$host",
+			"method":                  "$request_method",
+			"status":                  "$status",
+			"body_bytes_sent":         "$body_bytes_sent",
+			"upstream_bytes_received": "$upstream_bytes_received",
+			"upstream_bytes_sent":     "$upstream_bytes_sent",
+			"cache_status":            "$upstream_cache_status",
+			"request_time":            "$request_time",
+		},
+	})
+	if err != nil {
+		return fmt.Errorf("marshal CDN access log config: %w", err)
+	}
+	plugins = append(plugins, apisixv2.ApisixRoutePlugin{
+		Name: "http-logger", Enable: true,
+		Config: apiextensionsv1.JSON{Raw: logConfig},
+	})
+
 	if s3Config != nil {
 		data, err := json.Marshal(map[string]any{"conf": s3Config})
 		if err != nil {
