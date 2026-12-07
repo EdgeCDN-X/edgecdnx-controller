@@ -93,6 +93,18 @@ type CacheKeySpec struct {
 	Headers []string `json:"headers,omitempty"`
 }
 
+type CachePurgeEvent struct {
+	// Identifier is the monotonically increasing purge generation for the service.
+	// +kubebuilder:validation:Minimum=1
+	Identifier int64 `json:"identifier"`
+	// Event describes the kind of purge request.
+	Event string `json:"event"`
+	// Description provides additional context for the request.
+	Description string `json:"description,omitempty"`
+	// Date is the time the purge was requested.
+	Date metav1.Time `json:"date"`
+}
+
 type WafSpec struct {
 	Enabled bool `json:"enabled,omitempty"`
 }
@@ -176,6 +188,10 @@ type ServiceSpec struct {
 	Cache string `json:"cache,omitempty"`
 	// Specifies the cache key modifiers for the service
 	CacheKeySpec CacheKeySpec `json:"cacheKey"`
+	// CachePurgeEvents is an ordered history of purge requests, oldest first.
+	// The last event's identifier selects the current cache generation.
+	// +listType=atomic
+	CachePurgeEvents []CachePurgeEvent `json:"cachePurgeEvents,omitempty"`
 
 	// Specifies the Mirror configuration for the service
 	MirrorSpec MirrorSpec `json:"mirror,omitempty"`

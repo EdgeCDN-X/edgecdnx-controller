@@ -167,6 +167,71 @@ func TestApacheApisixRouteQueryParamFilter(t *testing.T) {
 	check([]string{}, []string{})
 }
 
+func TestApacheApisixRoutePurgeGeneration(t *testing.T) {
+	for _, originType := range []string{infrastructurev1alpha1.OriginTypeStatic, infrastructurev1alpha1.OriginTypeS3} {
+		t.Run(originType, func(t *testing.T) {
+			ctx := context.Background()
+			scheme := runtime.NewScheme()
+			for _, add := range []func(*runtime.Scheme) error{infrastructurev1alpha1.AddToScheme, apisixv2.AddToScheme} {
+				if err := add(scheme); err != nil {
+					t.Fatal(err)
+				}
+			}
+			service := &infrastructurev1alpha1.Service{
+				ObjectMeta: metav1.ObjectMeta{Name: "service", Namespace: "tenant", UID: "uid"},
+				Spec: infrastructurev1alpha1.ServiceSpec{
+					OriginType: originType, Cache: "apisix",
+					StaticOrigins: []infrastructurev1alpha1.StaticOriginSpec{{Upstream: "origin.example"}},
+					S3OriginSpec:  []infrastructurev1alpha1.S3OriginSpec{testS3Origin()},
+				},
+			}
+			k8sClient := fake.NewClientBuilder().WithScheme(scheme).WithObjects(service).Build()
+			r := &ApacheApisixCacheReconciler{Client: k8sClient, Scheme: scheme}
+			var original []string
+			for _, tc := range []struct {
+				events []infrastructurev1alpha1.CachePurgeEvent
+				suffix string
+			}{
+				{},
+				{events: []infrastructurev1alpha1.CachePurgeEvent{{Identifier: 1}}, suffix: ":purge:1"},
+				{events: []infrastructurev1alpha1.CachePurgeEvent{{Identifier: 2}, {Identifier: 11}}, suffix: ":purge:11"},
+			} {
+				service.Spec.CachePurgeEvents = tc.events
+				if err := r.reconcileRoute(ctx, service); err != nil {
+					t.Fatal(err)
+				}
+				route := &apisixv2.ApisixRoute{}
+				if err := k8sClient.Get(ctx, client.ObjectKeyFromObject(service), route); err != nil {
+					t.Fatal(err)
+				}
+				var keys []string
+				for _, plugin := range route.Spec.HTTP[0].Plugins {
+					if plugin.Name == "proxy-cache" {
+						var config struct {
+							Keys []string `json:"cache_key"`
+						}
+						if err := json.Unmarshal(plugin.Config.Raw, &config); err != nil {
+							t.Fatal(err)
+						}
+						keys = config.Keys
+					}
+				}
+				if len(keys) == 0 {
+					t.Fatal("proxy-cache key missing")
+				}
+				if tc.suffix == "" {
+					original = keys
+					continue
+				}
+				want := append(append([]string{}, original...), tc.suffix)
+				if !reflect.DeepEqual(keys, want) {
+					t.Fatalf("cache key = %v, want %v", keys, want)
+				}
+			}
+		})
+	}
+}
+
 func TestApacheApisixRouteSecureURLs(t *testing.T) {
 	ctx := context.Background()
 	scheme := runtime.NewScheme()

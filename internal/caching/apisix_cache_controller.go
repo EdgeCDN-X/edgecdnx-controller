@@ -304,9 +304,9 @@ func (r *ApacheApisixCacheReconciler) reconcileRoute(ctx context.Context, servic
 	}
 
 	// request_uri is immutable; use the filtered args in the cache key.
+	cacheKey := []string{"$host", "$uri", "$is_args", "$args"}
 	rawCacheConfig := map[string]any{
 		"cache_zone":        service.Spec.Cache,
-		"cache_key":         []string{"$host", "$uri", "$is_args", "$args"},
 		"cache_method":      []string{"GET"},
 		"cache_http_status": []int{200},
 		"cache_strategy":    "disk",
@@ -318,8 +318,12 @@ func (r *ApacheApisixCacheReconciler) reconcileRoute(ctx context.Context, servic
 			s3Config["region"], s3Config["style"], s3Config["access_key"], s3Upstream.Scheme,
 		}, "\x00")
 		hash := sha256.Sum256([]byte(identity))
-		rawCacheConfig["cache_key"] = []string{fmt.Sprintf("s3-%x", hash), "$host", "$upstream_uri", "$is_args", "$args"}
+		cacheKey = []string{fmt.Sprintf("s3-%x", hash), "$host", "$upstream_uri", "$is_args", "$args"}
 	}
+	if events := service.Spec.CachePurgeEvents; len(events) > 0 {
+		cacheKey = append(cacheKey, fmt.Sprintf(":purge:%d", events[len(events)-1].Identifier))
+	}
+	rawCacheConfig["cache_key"] = cacheKey
 
 	jsonData, err := json.Marshal(rawCacheConfig)
 	if err != nil {

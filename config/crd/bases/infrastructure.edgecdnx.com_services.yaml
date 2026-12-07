@@ -82,6 +82,36 @@ spec:
                     type: array
                     x-kubernetes-list-type: set
                 type: object
+              cachePurgeEvents:
+                description: |-
+                  CachePurgeEvents is an ordered history of purge requests, oldest first.
+                  The last event's identifier selects the current cache generation.
+                items:
+                  properties:
+                    date:
+                      description: Date is the time the purge was requested.
+                      format: date-time
+                      type: string
+                    description:
+                      description: Description provides additional context for the
+                        request.
+                      type: string
+                    event:
+                      description: Event describes the kind of purge request.
+                      type: string
+                    identifier:
+                      description: Identifier is the monotonically increasing purge
+                        generation for the service.
+                      format: int64
+                      minimum: 1
+                      type: integer
+                  required:
+                  - date
+                  - event
+                  - identifier
+                  type: object
+                type: array
+                x-kubernetes-list-type: atomic
               certificate:
                 description: SSL Certificate for the service
                 properties:

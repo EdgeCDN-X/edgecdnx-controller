@@ -115,6 +115,21 @@ deploying this controller. Configure upstream HTTPS certificate verification in
 APISIX, and see the APISIX plugins repository for required plugin ordering,
 cache behavior and supported request semantics.
 
+### Cache purge generations
+
+`spec.cachePurgeEvents` is an oldest-first history of service-wide purge
+requests. Each entry has an incrementing `identifier` (starting at 1), `event`,
+RFC3339 `date`, and optional `description`. The last identifier is included in
+the NGINX and APISIX cache keys; services without events keep their existing
+keys. Appending a new identifier invalidates cached entries after the updated
+configuration reaches each cache node. Old entries are not physically deleted
+and downstream/browser caches are unaffected.
+
+The API is responsible for serializing requests, assigning identifiers, and
+keeping only the latest 10 events. The CRD does not limit the list length.
+Do not remove the latest event or reuse an identifier: doing so can make an
+older cache generation reachable again.
+
 ### Project Placement
 
 Projects represent tenants. All EdgeCDN-X CRDs remain Kubernetes namespaced resources.

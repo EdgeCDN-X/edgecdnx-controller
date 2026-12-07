@@ -134,8 +134,8 @@ func (b *CacheIngressBuilder) WithService(service infrastructurev1alpha1.Service
 		ngx.req.set_uri_args(h)
 	}
 
-	proxy_cache_key $proxy_host$uri$is_args$args;
-	add_header X-Cache-Key $proxy_host$uri$is_args$args;
+	proxy_cache_key $proxy_host$uri$is_args$args{{ .PurgeSuffix }};
+	add_header X-Cache-Key $proxy_host$uri$is_args$args{{ .PurgeSuffix }};
 	add_header X-EX-Status $upstream_cache_status;
 	`
 
@@ -145,7 +145,14 @@ func (b *CacheIngressBuilder) WithService(service infrastructurev1alpha1.Service
 	}
 
 	var configSnippet bytes.Buffer
-	err = tmpl.Execute(&configSnippet, service.Spec)
+	data := struct {
+		infrastructurev1alpha1.ServiceSpec
+		PurgeSuffix string
+	}{ServiceSpec: service.Spec}
+	if events := service.Spec.CachePurgeEvents; len(events) > 0 {
+		data.PurgeSuffix = fmt.Sprintf(":purge:%d", events[len(events)-1].Identifier)
+	}
+	err = tmpl.Execute(&configSnippet, data)
 	if err != nil {
 		return
 	}
