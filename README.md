@@ -247,10 +247,11 @@ manage. Changes and renewals update the resources; removing a certificate or
 alias removes its generated resources. Ingress-nginx is deprecated.
 
 For APISIX routes, a non-empty `spec.cors` enables the CORS
-plugin. `allowOrigin` and `allowMethods` are comma-separated lists; omitted
-values use APISIX defaults. With `allowCredentials: true`, both must be
-specified and cannot be `*`; request headers use ingress-nginx's default
-allowed-header list. APISIX also accepts `**` to force wildcard access with
+plugin. `allowOrigin`, `allowMethods`, and `allowHeaders` are comma-separated
+lists; omitted values use APISIX defaults. With `allowCredentials: true`,
+origins and methods must be specified and cannot be `*`. If headers are omitted,
+the controller uses ingress-nginx's default allowed-header list; explicit
+headers cannot be `*`. APISIX also accepts `**` to force wildcard access with
 credentials, but this carries security risks. Unlike ingress-nginx, APISIX
 does not interpret wildcard hostnames in `allowOrigin` as patterns. An invalid
 credential configuration fails reconciliation and leaves an existing route

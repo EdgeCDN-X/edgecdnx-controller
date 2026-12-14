@@ -342,8 +342,12 @@ func (r *ApacheApisixCacheReconciler) reconcileRoute(ctx context.Context, servic
 	if cors := service.Spec.Cors; cors != (infrastructurev1alpha1.CorsSpec{}) {
 		origins := normalizeCORSList(cors.AllowOrigin)
 		methods := normalizeCORSList(cors.AllowMethods)
+		headers := normalizeCORSList(cors.AllowHeaders)
 		if cors.AllowCredentials && (origins == "" || origins == "*" || methods == "" || methods == "*") {
 			return fmt.Errorf("APISIX CORS with credentials requires explicit allowOrigin and allowMethods (not *)")
+		}
+		if cors.AllowCredentials && headers == "*" {
+			return fmt.Errorf("APISIX CORS with credentials does not allow allowHeaders to be *")
 		}
 
 		corsConfig := map[string]any{"allow_credential": cors.AllowCredentials}
@@ -353,7 +357,9 @@ func (r *ApacheApisixCacheReconciler) reconcileRoute(ctx context.Context, servic
 		if methods != "" {
 			corsConfig["allow_methods"] = methods
 		}
-		if cors.AllowCredentials {
+		if headers != "" {
+			corsConfig["allow_headers"] = headers
+		} else if cors.AllowCredentials {
 			corsConfig["allow_headers"] = "DNT,Keep-Alive,User-Agent,X-Requested-With,If-Modified-Since,Cache-Control,Content-Type,Range,Authorization"
 		}
 		data, err := json.Marshal(corsConfig)

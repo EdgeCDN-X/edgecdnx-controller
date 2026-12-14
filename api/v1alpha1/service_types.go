@@ -114,6 +114,8 @@ type CorsSpec struct {
 	AllowMethods string `json:"allowMethods,omitempty"`
 	// Comma-separated list of allowed origins
 	AllowOrigin string `json:"allowOrigin,omitempty"`
+	// Comma-separated list of allowed request headers
+	AllowHeaders string `json:"allowHeaders,omitempty"`
 	// Enables or disables credential sharing
 	AllowCredentials bool `json:"allowCredentials,omitempty"`
 }

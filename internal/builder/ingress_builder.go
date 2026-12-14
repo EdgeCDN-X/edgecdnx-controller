@@ -177,6 +177,10 @@ location /.edgecdnx/healthz {
 			b.WithAnnotation("nginx.ingress.kubernetes.io/cors-allow-origin", service.Spec.Cors.AllowOrigin)
 		}
 
+		if service.Spec.Cors.AllowHeaders != "" {
+			b.WithAnnotation("nginx.ingress.kubernetes.io/cors-allow-headers", service.Spec.Cors.AllowHeaders)
+		}
+
 		b.WithAnnotation("nginx.ingress.kubernetes.io/cors-allow-credentials", fmt.Sprintf("%t", service.Spec.Cors.AllowCredentials))
 	}
 

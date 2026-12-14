@@ -135,6 +135,9 @@ spec:
                   allowCredentials:
                     description: Enables or disables credential sharing
                     type: boolean
+                  allowHeaders:
+                    description: Comma-separated list of allowed request headers
+                    type: string
                   allowMethods:
                     description: Comma-separated list of allowed methods
                     type: string

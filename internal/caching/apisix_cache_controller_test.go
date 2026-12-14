@@ -493,6 +493,25 @@ func TestApacheApisixRouteCORS(t *testing.T) {
 	service.Spec.Cors = infrastructurev1alpha1.CorsSpec{AllowOrigin: "https://one.example"}
 	check(map[string]any{"allow_origins": "https://one.example", "allow_credential": false})
 
+	service.Spec.Cors = infrastructurev1alpha1.CorsSpec{AllowHeaders: " Content-Type, X-Custom "}
+	check(map[string]any{"allow_headers": "Content-Type,X-Custom", "allow_credential": false})
+	service.Spec.Cors = infrastructurev1alpha1.CorsSpec{
+		AllowOrigin: "https://one.example", AllowMethods: "GET", AllowHeaders: "Authorization, X-Custom", AllowCredentials: true,
+	}
+	check(map[string]any{
+		"allow_origins": "https://one.example", "allow_methods": "GET",
+		"allow_headers": "Authorization,X-Custom", "allow_credential": true,
+	})
+	service.Spec.Cors.AllowHeaders = " ** "
+	check(map[string]any{
+		"allow_origins": "https://one.example", "allow_methods": "GET",
+		"allow_headers": "**", "allow_credential": true,
+	})
+	service.Spec.Cors.AllowHeaders = " * "
+	if err := reconciler.reconcileRoute(ctx, service); err == nil || !strings.Contains(err.Error(), "allowHeaders") {
+		t.Fatalf("expected credentialed wildcard header error, got %v", err)
+	}
+
 	for _, cors := range []infrastructurev1alpha1.CorsSpec{
 		{AllowCredentials: true},
 		{AllowCredentials: true, AllowOrigin: "*", AllowMethods: "GET"},
