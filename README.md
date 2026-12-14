@@ -254,8 +254,10 @@ the controller uses ingress-nginx's default allowed-header list; explicit
 headers cannot be `*`. APISIX also accepts `**` to force wildcard access with
 credentials, but this carries security risks. Unlike ingress-nginx, APISIX
 does not interpret wildcard hostnames in `allowOrigin` as patterns. An invalid
-credential configuration fails reconciliation and leaves an existing route
-unchanged until corrected.
+credential configuration is rejected on creation or update by the Service
+admission webhook. The cache controller also rejects invalid configurations if
+admission is unavailable. Existing invalid Services must be corrected before
+they can be updated.
 
 For APISIX routes, `spec.path.rewrites` configures ordered
 `proxy-rewrite` regex rules. The first matching pattern rewrites the upstream

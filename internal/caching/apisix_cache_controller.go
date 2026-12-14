@@ -17,6 +17,7 @@ import (
 	infrastructurev1alpha1 "github.com/EdgeCDN-X/edgecdnx-controller/api/v1alpha1"
 	"github.com/EdgeCDN-X/edgecdnx-controller/internal/builder"
 	"github.com/EdgeCDN-X/edgecdnx-controller/internal/controller"
+	corsconfig "github.com/EdgeCDN-X/edgecdnx-controller/internal/cors"
 	apisixv2 "github.com/apache/apisix-ingress-controller/api/v2"
 	corev1 "k8s.io/api/core/v1"
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
@@ -340,15 +341,12 @@ func (r *ApacheApisixCacheReconciler) reconcileRoute(ctx context.Context, servic
 	plugins = append(plugins, caching)
 
 	if cors := service.Spec.Cors; cors != (infrastructurev1alpha1.CorsSpec{}) {
-		origins := normalizeCORSList(cors.AllowOrigin)
-		methods := normalizeCORSList(cors.AllowMethods)
-		headers := normalizeCORSList(cors.AllowHeaders)
-		if cors.AllowCredentials && (origins == "" || origins == "*" || methods == "" || methods == "*") {
-			return fmt.Errorf("APISIX CORS with credentials requires explicit allowOrigin and allowMethods (not *)")
+		if errs := corsconfig.Validate(cors); len(errs) > 0 {
+			return fmt.Errorf("invalid CORS configuration: %w", errs.ToAggregate())
 		}
-		if cors.AllowCredentials && headers == "*" {
-			return fmt.Errorf("APISIX CORS with credentials does not allow allowHeaders to be *")
-		}
+		origins := corsconfig.NormalizeList(cors.AllowOrigin)
+		methods := corsconfig.NormalizeList(cors.AllowMethods)
+		headers := corsconfig.NormalizeList(cors.AllowHeaders)
 
 		corsConfig := map[string]any{"allow_credential": cors.AllowCredentials}
 		if origins != "" {
@@ -476,14 +474,6 @@ func (r *ApacheApisixCacheReconciler) deleteRoute(ctx context.Context, service *
 		return fmt.Errorf("delete APISIX route %s: %w", key, err)
 	}
 	return nil
-}
-
-func normalizeCORSList(value string) string {
-	parts := strings.Split(value, ",")
-	for i := range parts {
-		parts[i] = strings.TrimSpace(parts[i])
-	}
-	return strings.Join(parts, ",")
 }
 
 func apisixUpstreamName(serviceName string, index int) string {

@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/EdgeCDN-X/edgecdnx-controller/api/v1alpha1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/webhook/admission"
@@ -82,6 +83,54 @@ func TestServiceCachingReconcilerFeatureGate(t *testing.T) {
 			t.Fatalf("expected static origin validation error, got %v", err)
 		}
 	})
+}
+
+func TestServiceCORSAdmission(t *testing.T) {
+	scheme := runtime.NewScheme()
+	if err := v1alpha1.AddToScheme(scheme); err != nil {
+		t.Fatal(err)
+	}
+	validator := &ServiceCustomValidator{
+		Client: fake.NewClientBuilder().WithScheme(scheme).Build(), CachingReconcilerEnabled: true,
+	}
+	valid := v1alpha1.CorsSpec{AllowOrigin: "https://example.com", AllowMethods: "GET", AllowCredentials: true}
+	for _, tc := range []struct {
+		name string
+		cors v1alpha1.CorsSpec
+		want string
+	}{
+		{name: "disabled"},
+		{name: "no credentials allows defaults", cors: v1alpha1.CorsSpec{AllowHeaders: "*"}},
+		{name: "credentials allow default headers", cors: valid},
+		{name: "credentials allow explicit headers", cors: v1alpha1.CorsSpec{AllowOrigin: " https://example.com ", AllowMethods: " GET, POST ", AllowHeaders: "Authorization, X-Custom", AllowCredentials: true}},
+		{name: "credentials allow double wildcard", cors: v1alpha1.CorsSpec{AllowOrigin: "**", AllowMethods: "**", AllowHeaders: "**", AllowCredentials: true}},
+		{name: "missing origin", cors: v1alpha1.CorsSpec{AllowMethods: "GET", AllowCredentials: true}, want: "spec.cors.allowOrigin"},
+		{name: "whitespace origin", cors: v1alpha1.CorsSpec{AllowOrigin: "  ", AllowMethods: "GET", AllowCredentials: true}, want: "spec.cors.allowOrigin"},
+		{name: "wildcard origin", cors: v1alpha1.CorsSpec{AllowOrigin: " * ", AllowMethods: "GET", AllowCredentials: true}, want: "spec.cors.allowOrigin"},
+		{name: "missing methods", cors: v1alpha1.CorsSpec{AllowOrigin: "https://example.com", AllowCredentials: true}, want: "spec.cors.allowMethods"},
+		{name: "wildcard methods", cors: v1alpha1.CorsSpec{AllowOrigin: "https://example.com", AllowMethods: " * ", AllowCredentials: true}, want: "spec.cors.allowMethods"},
+		{name: "wildcard headers", cors: v1alpha1.CorsSpec{AllowOrigin: "https://example.com", AllowMethods: "GET", AllowHeaders: " * ", AllowCredentials: true}, want: "spec.cors.allowHeaders"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			service := &v1alpha1.Service{}
+			service.Name = "service"
+			service.Spec.Cors = tc.cors
+			for _, validate := range []func() (admission.Warnings, error){
+				func() (admission.Warnings, error) { return validator.ValidateCreate(context.Background(), service) },
+				func() (admission.Warnings, error) {
+					return validator.ValidateUpdate(context.Background(), service.DeepCopy(), service)
+				},
+			} {
+				_, err := validate()
+				if tc.want == "" && err != nil {
+					t.Fatalf("unexpected validation error: %v", err)
+				}
+				if tc.want != "" && (!apierrors.IsInvalid(err) || !strings.Contains(err.Error(), tc.want)) {
+					t.Fatalf("expected invalid %s, got %v", tc.want, err)
+				}
+			}
+		})
+	}
 }
 
 func TestValidateUpstreamConfiguration(t *testing.T) {

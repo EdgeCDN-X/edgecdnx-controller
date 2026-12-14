@@ -7,10 +7,16 @@ Part of EdgeCDN-X
 package v1alpha1
 
 import (
+	"strings"
+
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
 	infrastructurev1alpha1 "github.com/EdgeCDN-X/edgecdnx-controller/api/v1alpha1"
+	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	// TODO (user): Add any additional imports if needed
 )
 
@@ -36,6 +42,31 @@ var _ = Describe("Service Webhook", func() {
 	})
 
 	Context("When creating or updating Service under Validating Webhook", func() {
+		It("rejects invalid credentialed CORS through Kubernetes admission", func() {
+			const namespace = "cors-admission"
+			Expect(k8sClient.Create(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: namespace}})).To(Succeed())
+			project := &infrastructurev1alpha1.Project{ObjectMeta: metav1.ObjectMeta{Name: namespace, Namespace: namespace}}
+			Expect(k8sClient.Create(ctx, project)).To(Succeed())
+			service := &infrastructurev1alpha1.Service{
+				ObjectMeta: metav1.ObjectMeta{Name: "service", Namespace: namespace},
+				Spec: infrastructurev1alpha1.ServiceSpec{
+					Project: &corev1.LocalObjectReference{Name: namespace},
+					Cors:    infrastructurev1alpha1.CorsSpec{AllowCredentials: true, AllowMethods: "GET"},
+				},
+			}
+			err := k8sClient.Create(ctx, service)
+			Expect(apierrors.IsInvalid(err)).To(BeTrue(), "got %v", err)
+			Expect(err.Error()).To(ContainSubstring("spec.cors.allowOrigin"))
+			service.Spec.Cors.AllowOrigin = "https://example.com"
+			Expect(k8sClient.Create(ctx, service)).To(Succeed())
+			service.Spec.Cors.AllowMethods = " "
+			err = k8sClient.Update(ctx, service)
+			Expect(apierrors.IsInvalid(err)).To(BeTrue(), "got %v", err)
+			Expect(err.Error()).To(ContainSubstring("spec.cors.allowMethods"))
+			stored := &infrastructurev1alpha1.Service{}
+			Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(service), stored)).To(Succeed())
+			Expect(strings.TrimSpace(stored.Spec.Cors.AllowMethods)).To(Equal("GET"))
+		})
 		// TODO (user): Add logic for validating webhooks
 		// Example:
 		// It("Should deny creation if a required field is missing", func() {

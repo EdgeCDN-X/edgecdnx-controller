@@ -13,8 +13,10 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/EdgeCDN-X/edgecdnx-controller/internal/cors"
 	"github.com/EdgeCDN-X/edgecdnx-controller/internal/tenancy"
 	"github.com/miekg/dns"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	ctrl "sigs.k8s.io/controller-runtime"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 	"sigs.k8s.io/controller-runtime/pkg/webhook/admission"
@@ -78,6 +80,9 @@ func normaliseUpstreamTLDs(tlds []string) []string {
 func (v *ServiceCustomValidator) ValidateService(ctx context.Context, service *v1alpha1.Service) (admission.Warnings, error) {
 	if !v.CachingReconcilerEnabled {
 		return nil, fmt.Errorf("Service requires the cachingreconciler feature gate to be enabled")
+	}
+	if errs := cors.Validate(service.Spec.Cors); len(errs) > 0 {
+		return nil, apierrors.NewInvalid(v1alpha1.SchemeGroupVersion.WithKind("Service").GroupKind(), service.Name, errs)
 	}
 	var delegationAliases []string
 	for _, alias := range service.Spec.HostAliases {
